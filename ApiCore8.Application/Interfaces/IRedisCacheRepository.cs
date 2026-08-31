@@ -3,7 +3,7 @@ using ApiCore8.Domain.Entities;
 
 namespace ApiCore8.Application.Interfaces
 {
-    public interface IBLL_RedisRepository
+    public interface IRedisCacheRepository
     {
         // User cache
         Task<ResultMessage> CacheUserAsync(int userId, object userData, TimeSpan? expiry = null);

@@ -5,12 +5,12 @@ using Microsoft.Extensions.Logging;
 
 namespace ApiCore8.Application.Services
 {
-    public class BLL_RedisRepository : IBLL_RedisRepository
+    public class RedisCacheRepository : IRedisCacheRepository
     {
         private readonly IRedisConnectionService _redis;
-        private readonly ILogger<BLL_RedisRepository> _logger;
+        private readonly ILogger<RedisCacheRepository> _logger;
 
-        public BLL_RedisRepository(IRedisConnectionService redis, ILogger<BLL_RedisRepository> logger)
+        public RedisCacheRepository(IRedisConnectionService redis, ILogger<RedisCacheRepository> logger)
         {
             _redis = redis;
             _logger = logger;

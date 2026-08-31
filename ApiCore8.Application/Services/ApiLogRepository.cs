@@ -1,5 +1,5 @@
-﻿using ApiCore8.Application.Abstractions;
 using ApiCore8.Application.Contracts;
+using ApiCore8.Application.Extensions;
 using ApiCore8.Application.Interfaces;
 using ApiCore8.Domain.Entities;
 using Microsoft.Extensions.Configuration;
@@ -11,25 +11,19 @@ namespace ApiCore8.Application.Services
 {
     /// <summary>
     /// Business Logic Layer cho ApiExecutionLog
-    /// Sử dụng MongoData library + Dual logging (Serilog + MongoDB)
     /// </summary>
-    public class BLL_ApiLogRepository : IBLL_ApiLogRepository
+    public class ApiLogRepository : IApiLogRepository
     {
-        private readonly IMongoLoggerService? _mongoLogger; // ✅ Add MongoDB logger
-        private readonly string _collectionName;
-        private const string LOG_CATEGORY = "BLL_ApiLogRepository"; // ✅ Category
-        private readonly IMongoData _mongo;
-        /// <summary>
-        /// Constructor - Inject MongoDataFactory và IMongoLoggerService
-        /// </summary>
-        public BLL_ApiLogRepository(
+        private static readonly ILogger _log = Log.ForContext<ApiLogRepository>();
+
+        private readonly IMongoCollection<ApiExecutionLog> _collection;
+
+        public ApiLogRepository(
             IConfiguration configuration,
-            IMongoDataFactory mongoFactory,
-            IMongoLoggerService? mongoLogger = null) // ✅ Optional injection
+            IMongoDatabase database)
         {
-            _mongoLogger = mongoLogger; // ✅ Save reference
-            _collectionName = configuration["Database:MongoCollection"] ?? "APILogs";
-            _mongo = mongoFactory.Create(_collectionName);
+            var collectionName = configuration["Database:MongoCollection"] ?? "APILogs";
+            _collection = database.GetCollection<ApiExecutionLog>(collectionName);
         }
 
         /// <summary>
@@ -39,13 +33,12 @@ namespace ApiCore8.Application.Services
         {
             try
             {
-                return await _mongo.Insert(log);
+                await _collection.InsertOneAsync(log);
+                return true;
             }
             catch (Exception ex)
             {
-                // ✅ DUAL LOGGING: Serilog + MongoDB
-                Log.Error(ex, "Error inserting ApiExecutionLog");
-                _mongoLogger?.LogError(LOG_CATEGORY, "Error inserting ApiExecutionLog", ex);
+                _log.Error(ex, "Error inserting ApiExecutionLog");
                 return false;
             }
         }
@@ -70,7 +63,7 @@ namespace ApiCore8.Application.Services
                 // Filter by ApiName (regex cho partial match)
                 if (!string.IsNullOrEmpty(request.ApiName))
                 {
-                    filters.Add(filterBuilder.Regex(x => x.ApiName, 
+                    filters.Add(filterBuilder.Regex(x => x.ApiName,
                         new BsonRegularExpression(request.ApiName, "i")));
                 }
 
@@ -106,7 +99,7 @@ namespace ApiCore8.Application.Services
                 var sort = Builders<ApiExecutionLog>.Sort.Descending(x => x.CreatedAt);
 
                 // Execute query
-                var pagedResult = await _mongo.GetPaged<ApiExecutionLog>(
+                var pagedResult = await _collection.GetPagedAsync(
                     filter: finalFilter,
                     page: request.Page,
                     pageSize: request.PageSize,
@@ -117,16 +110,8 @@ namespace ApiCore8.Application.Services
             }
             catch (Exception ex)
             {
-                // ✅ DUAL LOGGING với metadata
-                Log.Error(ex, "Error searching ApiExecutionLog");
-                _mongoLogger?.LogError(LOG_CATEGORY, "Error searching ApiExecutionLog", ex, 
-                    new { 
-                        request.Page, 
-                        request.PageSize, 
-                        request.ApiName,
-                        request.Method 
-                    });
-                
+                _log.Error(ex, "Error searching ApiExecutionLog");
+
                 return new PagedResult<ApiExecutionLog>
                 {
                     Items = new List<ApiExecutionLog>(),
@@ -154,7 +139,7 @@ namespace ApiCore8.Application.Services
                 }
 
                 var filter = Builders<ApiExecutionLog>.Filter.Eq(x => x.Id, id);
-                var log = await _mongo.GetOne<ApiExecutionLog>(filter);
+                var log = await _collection.Find(filter).FirstOrDefaultAsync();
 
                 if (log == null)
                 {
@@ -167,10 +152,8 @@ namespace ApiCore8.Application.Services
             }
             catch (Exception ex)
             {
-                // ✅ DUAL LOGGING
-                Log.Error(ex, "Error getting ApiExecutionLog by ID: {Id}", id);
-                _mongoLogger?.LogError(LOG_CATEGORY, $"Error getting ApiExecutionLog by ID: {id}", ex);
-                
+                _log.Error(ex, "Error getting ApiExecutionLog by ID: {Id}", id);
+
                 resultMessage = new ResultMessage(true, ResultMessage.ErrorTypes.GetData,
                     "Error getting log", ex.Message);
                 return (null, resultMessage);
@@ -187,7 +170,7 @@ namespace ApiCore8.Application.Services
                 var filter = Builders<ApiExecutionLog>.Filter.Gte(x => x.ExecutionMs, thresholdMs);
                 var sort = Builders<ApiExecutionLog>.Sort.Descending(x => x.ExecutionMs);
 
-                return await _mongo.GetPaged<ApiExecutionLog>(
+                return await _collection.GetPagedAsync(
                     filter: filter,
                     page: pageIndex,
                     pageSize: pageSize,
@@ -196,11 +179,8 @@ namespace ApiCore8.Application.Services
             }
             catch (Exception ex)
             {
-                // ✅ DUAL LOGGING
-                Log.Error(ex, "Error getting slow logs");
-                _mongoLogger?.LogError(LOG_CATEGORY, "Error getting slow logs", ex, 
-                    new { thresholdMs, pageIndex, pageSize });
-                
+                _log.Error(ex, "Error getting slow logs");
+
                 return new PagedResult<ApiExecutionLog>
                 {
                     Items = new List<ApiExecutionLog>(),
@@ -220,13 +200,9 @@ namespace ApiCore8.Application.Services
             {
                 var cutoffDate = DateTime.Now.AddDays(-daysOld);
                 var filter = Builders<ApiExecutionLog>.Filter.Lt(x => x.CreatedAt, cutoffDate);
-                var deletedCount = await _mongo.DeleteManyAsync<ApiExecutionLog>(filter);
+                var deletedCount = (await _collection.DeleteManyAsync(filter)).DeletedCount;
 
-                // ✅ DUAL LOGGING cho success
-                Log.Information("Deleted {Count} old logs (older than {Days} days)", deletedCount, daysOld);
-                _mongoLogger?.LogInformation(LOG_CATEGORY, 
-                    $"Deleted {deletedCount} old logs (older than {daysOld} days)",
-                    new { deletedCount, daysOld, cutoffDate });
+                _log.Information("Deleted {Count} old logs (older than {Days} days)", deletedCount, daysOld);
 
                 return new ResultMessage(false, ResultMessage.ErrorTypes.No_Error,
                     "Deleted successfully",
@@ -234,11 +210,8 @@ namespace ApiCore8.Application.Services
             }
             catch (Exception ex)
             {
-                // ✅ DUAL LOGGING for errors
-                Log.Error(ex, "Error deleting old logs");
-                _mongoLogger?.LogError(LOG_CATEGORY, "Error deleting old logs", ex, 
-                    new { daysOld });
-                
+                _log.Error(ex, "Error deleting old logs");
+
                 return new ResultMessage(true, ResultMessage.ErrorTypes.Delete,
                     "Error deleting old logs", ex.Message);
             }

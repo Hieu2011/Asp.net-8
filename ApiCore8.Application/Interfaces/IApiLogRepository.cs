@@ -7,7 +7,7 @@ namespace ApiCore8.Application.Interfaces
     /// Interface cho ApiExecutionLog repository
     /// CHỈ ĐỊNH NGHĨA CÁC METHODS THỰC TẾ SỬ DỤNG
     /// </summary>
-    public interface IBLL_ApiLogRepository
+    public interface IApiLogRepository
     {
         /// <summary>
         /// Insert log vào MongoDB
